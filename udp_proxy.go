@@ -52,6 +52,7 @@ func (conf *UDPProxyTunnelConfig) SpawnRoutine(vt *VirtualTun) {
 		log.Fatalf("UDPProxyTunnelConfig: could not listen on %s: %v", conf.BindAddress, err)
 	}
 	log.Printf("UDPProxyTunnel listening on %s, forwarding to %s", conf.BindAddress, conf.Target)
+	vt.listening.Done()
 
 	inactivityDur := time.Duration(conf.InactivityTimeout) * time.Second
 	sessions := make(map[string]*udpSession)

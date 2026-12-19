@@ -33,3 +33,45 @@ The provided systemd unit assumes you have the wireproxy executable installed on
 # Additional notes
 
 If you want to disable the extensive logging that's done by Wireproxy, simply add `-s` parameter to `ExecStart=`. This will enable the silent mode that was implemented with [pull/67](https://github.com/windtf/wireproxy/pull/67).
+
+The unit is `Type=notify`: wireproxy tells systemd when all of its listeners are up, so units ordered `After=wireproxy.service` can connect right away. A wireproxy binary that predates UNIX socket support never sends that notification and needs `Type=simple` instead.
+
+# Starting wireproxy on demand
+
+With [systemd-socket-proxyd](https://www.freedesktop.org/software/systemd/man/latest/systemd-socket-proxyd.html), systemd listens on the proxy port and starts wireproxy when the first client connects.
+
+1. Make wireproxy listen on a UNIX socket in its runtime directory, in `/etc/wireproxy.conf`:
+   ```ini
+   [Socks5]
+   BindAddress = unix:/run/wireproxy/socks5.sock
+   ```
+
+2. Create `/etc/systemd/system/wireproxy-socks5.socket` with the address clients connect to:
+   ```ini
+   [Socket]
+   ListenStream=127.0.0.1:1080
+
+   [Install]
+   WantedBy=sockets.target
+   ```
+
+3. Create `/etc/systemd/system/wireproxy-socks5.service`:
+   ```ini
+   [Unit]
+   Requires=wireproxy.service
+   After=wireproxy.service
+
+   [Service]
+   ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=5min /run/wireproxy/socks5.sock
+   ```
+
+4. Enable the socket instead of the service:
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl disable --now wireproxy.service
+   sudo systemctl enable --now wireproxy-socks5.socket
+   ```
+
+To also stop wireproxy once `wireproxy-socks5.service` has exited for being idle, add `StopWhenUnneeded=yes` to the `[Unit]` section of `wireproxy.service`.
+
+The socket is writable by the wireproxy user only, which is enough for a `systemd-socket-proxyd` running as root. To run it as another user, set `UMask=0000` in `wireproxy.service` and restrict access with `RuntimeDirectoryMode=` and a shared `Group=`.

@@ -53,11 +53,23 @@ type VirtualTun struct {
 	// PingRecord stores the last time an IP was pinged
 	PingRecord     map[string]uint64
 	PingRecordLock *sync.Mutex
+	// listening counts the routines of SpawnRoutines that do not listen yet
+	listening *sync.WaitGroup
 }
 
 // RoutineSpawner spawns a routine (e.g. socks5, tcp static routes) after the configuration is parsed
 type RoutineSpawner interface {
 	SpawnRoutine(vt *VirtualTun)
+}
+
+// SpawnRoutines spawns the routines and returns once all of them listen.
+func (d *VirtualTun) SpawnRoutines(routines []RoutineSpawner) {
+	d.listening = &sync.WaitGroup{}
+	d.listening.Add(len(routines))
+	for _, routine := range routines {
+		go routine.SpawnRoutine(d)
+	}
+	d.listening.Wait()
 }
 
 type addressPort struct {
@@ -233,6 +245,7 @@ func (config *Socks5Config) SpawnRoutine(vt *VirtualTun) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	vt.listening.Done()
 	if err := server.Serve(listener); err != nil {
 		log.Fatal(err)
 	}
@@ -254,7 +267,12 @@ func (config *HTTPConfig) SpawnRoutine(vt *VirtualTun) {
 		server.tlsRequired = true
 	}
 
-	if err := server.ListenAndServe(SplitBindAddress(config.BindAddress)); err != nil {
+	listener, err := server.listen(SplitBindAddress(config.BindAddress))
+	if err != nil {
+		log.Fatal(err)
+	}
+	vt.listening.Done()
+	if err := server.Serve(listener); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -353,6 +371,7 @@ func (conf *TCPClientTunnelConfig) SpawnRoutine(vt *VirtualTun) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	vt.listening.Done()
 
 	for {
 		conn, err := server.Accept()
@@ -371,6 +390,7 @@ func (conf *STDIOTunnelConfig) SpawnRoutine(vt *VirtualTun) {
 	}
 
 	go STDIOTcpForward(vt, raddr, conf.Input, conf.Output)
+	vt.listening.Done()
 }
 
 // tcpServerForward starts a new connection locally and forward traffic from `conn`
@@ -408,6 +428,7 @@ func (conf *TCPServerTunnelConfig) SpawnRoutine(vt *VirtualTun) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	vt.listening.Done()
 
 	for {
 		conn, err := server.Accept()
@@ -427,6 +448,7 @@ func (config *SNIConfig) SpawnRoutine(vt *VirtualTun) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	vt.listening.Done()
 
 	for {
 		conn, err := listener.Accept()

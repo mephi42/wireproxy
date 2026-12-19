@@ -175,12 +175,8 @@ func (s *HTTPServer) listen(network, addr string) (net.Listener, error) {
 	return listen(network, addr)
 }
 
-// ListenAndServe is used to create a listener and serve on it
-func (s *HTTPServer) ListenAndServe(network, addr string) error {
-	server, err := s.listen(network, addr)
-	if err != nil {
-		return fmt.Errorf("listen failed: %w", err)
-	}
+// Serve is used to serve connections from a listener
+func (s *HTTPServer) Serve(server net.Listener) error {
 	defer func(server net.Listener) {
 		_ = server.Close()
 	}(server)

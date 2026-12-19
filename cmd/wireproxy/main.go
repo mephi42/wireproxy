@@ -198,6 +198,22 @@ func lock(stage string, roFilles []string, unixSockets []string) {
 	}
 }
 
+// tell systemd that a Type=notify unit has started
+// https://github.com/systemd/systemd/blob/v257/man/sd_notify.xml#L530-L534
+func notifyReady() error {
+	socket := os.Getenv("NOTIFY_SOCKET")
+	if socket == "" {
+		return nil
+	}
+	conn, err := net.Dial("unixgram", socket)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	_, err = conn.Write([]byte("READY=1"))
+	return err
+}
+
 func extractPort(addr string) uint16 {
 	_, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -327,9 +343,8 @@ func main() {
 		log.Fatal(err)
 	}
 
-	for _, spawner := range conf.Routines {
-		go spawner.SpawnRoutine(tun)
-	}
+	tun.SpawnRoutines(conf.Routines)
+	panicIfError(notifyReady())
 
 	tun.StartPingIPs()
 
