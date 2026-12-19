@@ -2,6 +2,7 @@ package wireproxy
 
 import (
 	"github.com/go-ini/ini"
+	"net"
 	"testing"
 )
 
@@ -122,5 +123,26 @@ InactivityTimeout = -1`
 
 	if _, err := parseUDPProxyTunnelConfig(iniData.Section("UDPProxyTunnel")); err == nil {
 		t.Fatal("expected negative InactivityTimeout to be rejected")
+	}
+}
+
+func TestTCPClientTunnelBindAddress(t *testing.T) {
+	for bindAddress, want := range map[string]net.Addr{
+		"unix:/run/wireproxy/tunnel.sock": &net.UnixAddr{Name: "/run/wireproxy/tunnel.sock", Net: "unix"},
+		"127.0.0.1:25565":                 &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 25565},
+	} {
+		iniData, err := loadIniConfig("[TCPClientTunnel]\nBindAddress = " + bindAddress + "\nTarget = example.com:25565")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		routine, err := parseTCPClientTunnelConfig(iniData.Section("TCPClientTunnel"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := routine.(*TCPClientTunnelConfig).BindAddress
+		if got.Network() != want.Network() || got.String() != want.String() {
+			t.Errorf("BindAddress %s parsed as %s %s", bindAddress, got.Network(), got)
+		}
 	}
 }

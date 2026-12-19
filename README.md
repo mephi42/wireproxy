@@ -130,6 +130,12 @@ Target = ssh.myserver.net:22
 # Socks5 creates a socks5 proxy on your LAN, and all traffic would be routed via wireguard.
 [Socks5]
 BindAddress = 127.0.0.1:25344
+# BindAddress in [Socks5], [http], [SNI] and [TCPClientTunnel] also accepts a UNIX
+# socket. Whoever may connect to the socket file may use the proxy, and the socket
+# is created with the umask of wireproxy. Give it a directory of its own: wireproxy
+# keeps the right to delete files in that directory, to replace the socket of a
+# previous run. On Linux, unix:@name binds an abstract socket instead.
+#BindAddress = unix:/run/wireproxy/socks5.sock
 
 # Socks5 authentication parameters, specifying username and password enables
 # proxy authentication.

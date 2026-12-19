@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/icmp"
@@ -228,7 +229,11 @@ func (config *Socks5Config) SpawnRoutine(vt *VirtualTun) {
 
 	server := socks5.NewServer(options...)
 
-	if err := server.ListenAndServe("tcp", config.BindAddress); err != nil {
+	listener, err := listen(SplitBindAddress(config.BindAddress))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := server.Serve(listener); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -249,8 +254,31 @@ func (config *HTTPConfig) SpawnRoutine(vt *VirtualTun) {
 		server.tlsRequired = true
 	}
 
-	if err := server.ListenAndServe("tcp", config.BindAddress); err != nil {
+	if err := server.ListenAndServe(SplitBindAddress(config.BindAddress)); err != nil {
 		log.Fatal(err)
+	}
+}
+
+// listen is net.Listen that also replaces the unix socket of a dead process.
+func listen(network, address string) (net.Listener, error) {
+	if network == "unix" {
+		removeStaleSocket(address)
+	}
+	return net.Listen(network, address)
+}
+
+func removeStaleSocket(path string) {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return
+	}
+	conn, err := net.Dial("unix", path)
+	if err == nil {
+		_ = conn.Close()
+		return
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		_ = os.Remove(path)
 	}
 }
 
@@ -321,7 +349,7 @@ func (conf *TCPClientTunnelConfig) SpawnRoutine(vt *VirtualTun) {
 		log.Fatal(err)
 	}
 
-	server, err := net.ListenTCP("tcp", conf.BindAddress)
+	server, err := listen(conf.BindAddress.Network(), conf.BindAddress.String())
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -395,7 +423,7 @@ func (config *SNIConfig) SpawnRoutine(vt *VirtualTun) {
 	router := NewDomainRouter(config.TunnelDomains, config.LogDomains)
 	dial := vt.RoutedDial(router)
 
-	listener, err := net.Listen("tcp", config.BindAddress)
+	listener, err := listen(SplitBindAddress(config.BindAddress))
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -18,6 +18,9 @@ Endpoint = demo.wireguard.com:$server_port
 [Socks5]
 BindAddress = 127.0.0.1:64423
 
+[Socks5]
+BindAddress = unix:$PWD/socks5.sock
+
 [http]
 BindAddress = 127.0.0.1:64424
 

@@ -42,7 +42,7 @@ type UDPProxyTunnelConfig struct {
 }
 
 type TCPClientTunnelConfig struct {
-	BindAddress *net.TCPAddr
+	BindAddress net.Addr
 	Target      string
 }
 
@@ -129,12 +129,24 @@ func parsePort(section *ini.Section, keyName string) (int, error) {
 	return port, nil
 }
 
-func parseTCPAddr(section *ini.Section, keyName string) (*net.TCPAddr, error) {
+// SplitBindAddress returns the net.Listen arguments for a BindAddress value.
+func SplitBindAddress(bindAddress string) (network, address string) {
+	if path, ok := strings.CutPrefix(bindAddress, "unix:"); ok {
+		return "unix", path
+	}
+	return "tcp", bindAddress
+}
+
+func parseBindAddr(section *ini.Section, keyName string) (net.Addr, error) {
 	addrStr, err := parseString(section, keyName)
 	if err != nil {
 		return nil, err
 	}
-	return net.ResolveTCPAddr("tcp", addrStr)
+	network, address := SplitBindAddress(addrStr)
+	if network == "unix" {
+		return net.ResolveUnixAddr(network, address)
+	}
+	return net.ResolveTCPAddr(network, address)
 }
 
 func parseBase64KeyToHex(section *ini.Section, keyName string) (string, error) {
@@ -385,11 +397,11 @@ func ParsePeers(cfg *ini.File, peers *[]PeerConfig) error {
 
 func parseTCPClientTunnelConfig(section *ini.Section) (RoutineSpawner, error) {
 	config := &TCPClientTunnelConfig{}
-	tcpAddr, err := parseTCPAddr(section, "BindAddress")
+	bindAddress, err := parseBindAddr(section, "BindAddress")
 	if err != nil {
 		return nil, err
 	}
-	config.BindAddress = tcpAddr
+	config.BindAddress = bindAddress
 
 	targetSection, err := parseString(section, "Target")
 	if err != nil {

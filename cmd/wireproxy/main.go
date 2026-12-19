@@ -9,10 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
+	llsyscall "github.com/landlock-lsm/go-landlock/landlock/syscall"
 
 	"github.com/akamensky/argparse"
 	"github.com/windtf/wireproxy"
@@ -86,7 +89,40 @@ func tlsFilePaths(routines []wireproxy.RoutineSpawner) []string {
 	return paths
 }
 
-func lock(stage string, roFilles ...string) {
+// bindAddress returns the BindAddress of a routine listening on a stream socket.
+func bindAddress(routine wireproxy.RoutineSpawner) (network, address string, ok bool) {
+	switch routine := routine.(type) {
+	case *wireproxy.HTTPConfig:
+		network, address = wireproxy.SplitBindAddress(routine.BindAddress)
+	case *wireproxy.TCPClientTunnelConfig:
+		network, address = routine.BindAddress.Network(), routine.BindAddress.String()
+	case *wireproxy.Socks5Config:
+		network, address = wireproxy.SplitBindAddress(routine.BindAddress)
+	case *wireproxy.SNIConfig:
+		network, address = wireproxy.SplitBindAddress(routine.BindAddress)
+	default:
+		return "", "", false
+	}
+	return network, address, true
+}
+
+// get the file paths of the unix sockets to listen on from the config
+func unixSocketPaths(routines []wireproxy.RoutineSpawner) []string {
+	var paths []string
+	for _, routine := range routines {
+		network, address, ok := bindAddress(routine)
+		// Linux abstract sockets have no file
+		if ok && network == "unix" && !strings.HasPrefix(address, "@") {
+			paths = append(paths, address)
+		}
+	}
+	return paths
+}
+
+// binding a unix socket creates its file, replacing a stale one removes it
+const unixSocketAccess = llsyscall.AccessFSMakeSock | llsyscall.AccessFSRemoveFile
+
+func lock(stage string, roFilles []string, unixSockets []string) {
 	switch stage {
 	case "boot":
 		exePath := executablePath()
@@ -94,21 +130,30 @@ func lock(stage string, roFilles ...string) {
 		unveilOrPanic("/", "r")
 		unveilOrPanic(exePath, "x")
 		// only allow standard stdio operation, file reading, networking, and exec
-		// also remove unveil permission to lock unveil
-		pledgeOrPanic("stdio rpath inet dns proc exec")
+		// unix sockets are only known once the config is read, so keep what they need
+		pledgeOrPanic("stdio rpath cpath inet unix dns proc exec unveil")
 		// Linux
 		panicIfError(landlock.V1.BestEffort().RestrictPaths(
 			landlock.RODirs("/"),
 			landlock.RWFiles("/dev/null").IgnoreIfMissing(),
+			landlock.PathAccess(unixSocketAccess, "/"),
 		))
 	case "boot-daemon":
 	case "read-config":
 		// OpenBSD
-		pledgeOrPanic("stdio rpath inet dns")
+		pledgeOrPanic("stdio rpath cpath inet unix dns unveil")
 	case "ready":
-		// no file access is allowed from now on, only networking
+		// no file access is allowed from now on, only networking and unix sockets
 		// OpenBSD
-		pledgeOrPanic("stdio inet dns")
+		promises := "stdio inet dns"
+		if len(unixSockets) > 0 {
+			promises += " unix cpath"
+		}
+		for _, socket := range unixSockets {
+			unveilOrPanic(socket, "rwc")
+		}
+		// also remove unveil permission to lock unveil
+		pledgeOrPanic(promises)
 		// Linux
 		net.DefaultResolver.PreferGo = true // needed to lock down dependencies
 
@@ -142,6 +187,10 @@ func lock(stage string, roFilles ...string) {
 			}
 		}
 
+		for _, socket := range unixSockets {
+			rules = append(rules, landlock.PathAccess(unixSocketAccess, filepath.Dir(socket)))
+		}
+
 		panicIfError(landlock.V1.BestEffort().RestrictPaths(rules...))
 
 	default:
@@ -170,17 +219,11 @@ func lockNetwork(sections []wireproxy.RoutineSpawner, infoAddr *string) {
 	}
 
 	for _, section := range sections {
-		switch section := section.(type) {
-		case *wireproxy.TCPServerTunnelConfig:
+		if section, ok := section.(*wireproxy.TCPServerTunnelConfig); ok {
 			rules = append(rules, landlock.ConnectTCP(extractPort(section.Target)))
-		case *wireproxy.HTTPConfig:
-			rules = append(rules, landlock.BindTCP(extractPort(section.BindAddress)))
-		case *wireproxy.TCPClientTunnelConfig:
-			rules = append(rules, landlock.BindTCP(uint16(section.BindAddress.Port)))
-		case *wireproxy.Socks5Config:
-			rules = append(rules, landlock.BindTCP(extractPort(section.BindAddress)))
-		case *wireproxy.SNIConfig:
-			rules = append(rules, landlock.BindTCP(extractPort(section.BindAddress)))
+		}
+		if network, address, ok := bindAddress(section); ok && network != "unix" {
+			rules = append(rules, landlock.BindTCP(extractPort(address)))
 		}
 	}
 
@@ -198,12 +241,12 @@ func main() {
 	}()
 
 	exePath := executablePath()
-	lock("boot")
+	lock("boot", nil, nil)
 
 	isDaemonProcess := len(os.Args) > 1 && os.Args[1] == daemonProcess
 	args := os.Args
 	if isDaemonProcess {
-		lock("boot-daemon")
+		lock("boot-daemon", nil, nil)
 		args = []string{args[0]}
 		args = append(args, os.Args[2:]...)
 	}
@@ -237,7 +280,7 @@ func main() {
 	}
 
 	if !*daemon {
-		lock("read-config")
+		lock("read-config", nil, nil)
 	}
 
 	conf, err := wireproxy.ParseConfig(*config)
@@ -277,7 +320,7 @@ func main() {
 		logLevel = device.LogLevelSilent
 	}
 
-	lock("ready", tlsFilePaths(conf.Routines)...)
+	lock("ready", tlsFilePaths(conf.Routines), unixSocketPaths(conf.Routines))
 
 	tun, err := wireproxy.StartWireguard(conf, logLevel)
 	if err != nil {

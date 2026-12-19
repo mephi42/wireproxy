@@ -30,6 +30,8 @@ jobs:
         run: ./wireproxy -c test.conf & sleep 1
       - name: Test socks5
         run: curl --proxy socks5://localhost:64423 http://zx2c4.com/ip | grep -q "demo.wireguard.com"
+      - name: Test socks5 over a UNIX socket
+        run: curl --proxy "socks5://localhost$PWD/socks5.sock" http://zx2c4.com/ip | grep -q "demo.wireguard.com"
       - name: Test http
         run: curl --proxy http://localhost:64424 http://zx2c4.com/ip | grep -q "demo.wireguard.com"
       - name: Test http with password

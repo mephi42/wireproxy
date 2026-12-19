@@ -165,17 +165,21 @@ func (s *HTTPServer) listen(network, addr string) (net.Listener, error) {
 			return nil, err
 		}
 
-		return tls.Listen(network, addr, &tls.Config{Certificates: []tls.Certificate{cert}})
+		listener, err := listen(network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}}), nil
 	}
 
-	return net.Listen(network, addr)
+	return listen(network, addr)
 }
 
 // ListenAndServe is used to create a listener and serve on it
 func (s *HTTPServer) ListenAndServe(network, addr string) error {
 	server, err := s.listen(network, addr)
 	if err != nil {
-		return fmt.Errorf("listen tcp failed: %w", err)
+		return fmt.Errorf("listen failed: %w", err)
 	}
 	defer func(server net.Listener) {
 		_ = server.Close()
